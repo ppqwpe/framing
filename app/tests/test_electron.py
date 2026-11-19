@@ -33,6 +33,7 @@ class ElectronEngineTests(unittest.TestCase):
             state = json.loads(lines[0].split('=', 1)[1])
             self.assertEqual(state['title'], 'Framing')
             self.assertTrue(state['native'] and state['api'])
+            self.assertTrue(state['drag'], '결과를 창 밖(Nuke · 탐색기)으로 끌어 낼 길이 없습니다')
             self.assertGreater(shot.stat().st_size, 10000)
 
     @unittest.skipUnless(ELECTRON.exists() and PYTHON.exists(), 'Electron or the Windows runtime is not installed')

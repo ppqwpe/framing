@@ -3,7 +3,7 @@
 // 엔진은 그대로 파이썬(app/main.py)이다. 여기서는 그 프로세스를 FRAMING_MODE=electron 으로
 // 띄우고, 파이썬이 알려 주는 로컬 주소(FRAMING_URL=...)를 창에 연다. 창을 닫으면 stdin 을
 // 닫아 파이썬도 끝나게 하고, 화면의 '종료' 로 파이썬이 먼저 끝나면 창도 닫는다.
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -233,6 +233,38 @@ class NativePickers {
   }
 }
 
+/**
+ * 결과 줄을 창 밖으로 끌어 낸다 — Nuke 노드 그래프 · 탐색기 · 프리미어에 그대로 놓인다.
+ * 웹 화면의 HTML 끌기는 파일을 실어 나르지 못해서, 화면이 dragstart 에서 경로를 보내면
+ * 여기서 OS 끌기(webContents.startDrag)로 바꿔 시작한다. 실제로 있는 절대 경로만 싣는다.
+ */
+class FileDrag {
+  static wire() {
+    ipcMain.on('framing:start-drag', (event, paths) => FileDrag._start(event.sender, paths));
+  }
+
+  static files(paths) {
+    return (Array.isArray(paths) ? paths : [])
+      .filter((p) => typeof p === 'string' && path.isAbsolute(p) && fs.existsSync(p))
+      .slice(0, 500);
+  }
+
+  static _start(sender, paths) {
+    const files = FileDrag.files(paths);
+    if (!files.length) return;
+    sender.startDrag({ file: files[0], files, icon: FileDrag._icon() });
+  }
+
+  /** 끄는 동안 커서 옆에 붙는 그림. 비어 있으면 Mac 에서 끌기가 거절된다. */
+  static _icon() {
+    if (!FileDrag._cached) {
+      const image = nativeImage.createFromPath(path.join(Layout.app, 'icon', 'framing.png'));
+      FileDrag._cached = image.isEmpty() ? image : image.resize({ width: 48, height: 48 });
+    }
+    return FileDrag._cached;
+  }
+}
+
 /** 테스트용(tests/test_electron.py): 화면이 뜨면 상태를 한 줄 JSON 으로 찍고, 창을 PNG 로 남기고 끝낸다. */
 class SmokeCheck {
   constructor(shotPath) {
@@ -243,6 +275,7 @@ class SmokeCheck {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     const state = await win.webContents.executeJavaScript(`({
       native: !!window.framingNative && typeof window.framingNative.pickFiles === 'function',
+      drag: !!window.framingNative && typeof window.framingNative.startDrag === 'function',
       api: typeof api === 'function' && !!api(),
       title: document.title,
       text: document.body.innerText.slice(0, 120) })`);
@@ -270,6 +303,7 @@ class FramingDesktop {
     app.on('window-all-closed', () => app.quit());   // Mac 에서도 창을 닫으면 끝 (엔진을 남겨 두지 않는다)
     app.on('second-instance', () => this._window && this._window.focus());
     NativePickers.wire();
+    FileDrag.wire();
 
     this._window = new MainWindow();
     try {
