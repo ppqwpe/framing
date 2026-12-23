@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import traceback
@@ -125,17 +126,17 @@ class Api:
     def pick_folder(self) -> list:
         return self._tk_dialog('folder')
 
-    @staticmethod
-    def _tk_dialog(kind: str, label: str = '', extensions: Sequence[str] = ()) -> list:
+    @classmethod
+    def _tk_dialog(cls, kind: str, label: str = '', extensions: Sequence[str] = ()) -> list:
         """
-        브라우저 모드의 파일 대화상자 (tkinter). Electron 창은 화면 쪽에서 OS 대화상자를 쓰므로
-        여기까지 오지 않는다. 내장 파이썬(Windows)에는 tkinter 가 없어 빈 목록 — 화면이 붙여넣기를 권한다.
+        브라우저 모드의 파일 대화상자. Electron 창은 화면 쪽에서 OS 대화상자를 쓰므로 여기까지 오지 않는다.
+        내장 파이썬(Windows)에는 tkinter 가 없어서, 그때는 윈도우 대화상자를 따로 띄운다.
         """
         try:
             import tkinter
             from tkinter import filedialog
         except ImportError:
-            return []
+            return cls._windows_dialog(kind, label, extensions) if sys.platform == 'win32' else []
         root = tkinter.Tk()
         root.withdraw()
         root.attributes('-topmost', True)
@@ -148,6 +149,35 @@ class Api:
             return list(picked or [])
         finally:
             root.destroy()
+
+    # 값은 환경 변수로만 건넨다 — 명령 글자에 끼워 넣으면 따옴표에서 깨진다.
+    WINDOWS_DIALOG = (
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false;"
+        "Add-Type -AssemblyName System.Windows.Forms;"
+        "$top = New-Object System.Windows.Forms.Form -Property @{TopMost=$true};"
+        "if ($env:FRAMING_PICK -eq 'folder') {"
+        " $d = New-Object System.Windows.Forms.FolderBrowserDialog;"
+        " if ($d.ShowDialog($top) -eq 'OK') { [Console]::Out.WriteLine($d.SelectedPath) }"
+        "} else {"
+        " $d = New-Object System.Windows.Forms.OpenFileDialog;"
+        " $d.Multiselect = $true; $d.Filter = $env:FRAMING_PICK_FILTER;"
+        " if ($d.ShowDialog($top) -eq 'OK') { $d.FileNames | ForEach-Object { [Console]::Out.WriteLine($_) } }"
+        "}")
+
+    @classmethod
+    def _windows_dialog(cls, kind: str, label: str = '', extensions: Sequence[str] = ()) -> list:
+        """대화상자를 다른 프로세스에 띄운다. 거기서 무슨 일이 나도 엔진은 살아 있다."""
+        every = 'All files|*.*'
+        pattern = ';'.join('*' + e for e in extensions)
+        env_vars = dict(os.environ, FRAMING_PICK=kind,
+                        FRAMING_PICK_FILTER=f"{label.replace('|', ' ')}|{pattern}|{every}" if pattern else every)
+        done = subprocess.run(
+            ['powershell', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', cls.WINDOWS_DIALOG],
+            capture_output=True, stdin=subprocess.DEVNULL, env=env_vars,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if done.returncode != 0:
+            raise FramingError('파일 대화상자를 열지 못했습니다. "경로 직접 붙여넣기" 를 쓰세요.')
+        return [line for line in done.stdout.decode('utf-8', 'replace').splitlines() if line.strip()]
 
     def add_paths(self, text: str) -> dict:
         """직접 붙여넣은 경로. 대화상자가 막힌 환경의 탈출구."""

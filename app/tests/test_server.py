@@ -105,4 +105,29 @@ class EngineTests(unittest.TestCase):
   env={'link':Path("C:/O'Neil/Framing.lnk"),'launcher':Path("C:/O'Neil/Framing.bat"),'icon':Path("C:/O'Neil/icon.ico")}
   result=eval(compile(ast.Expression(expression),'<quoting>','eval'),env)
   self.assertIn("O''Neil",result);self.assertNotIn("O'Neil",result)
+
+class WindowsPickerTests(unittest.TestCase):
+ """내장 파이썬(Windows)에는 tkinter 가 없다. 그때도 파일 찾기가 조용히 빈손으로 끝나면 안 된다."""
+ def pick(self,code=0,out=b'',kind='files'):
+  from types import SimpleNamespace
+  from unittest.mock import patch
+  import framing.api as module
+  calls=[]
+  def run(command,**options):
+   calls.append((command,options));return SimpleNamespace(returncode=code,stdout=out)
+  with patch.dict(sys.modules,{'tkinter':None}),patch.object(module.sys,'platform','win32'),patch.object(module.subprocess,'run',run):
+   return module.Api._tk_dialog(kind,'영상',['.mov','.mp4']),calls
+ def test_uses_windows_dialog_without_tkinter(self):
+  picked,calls=self.pick(out='C:\\컷\\a 1.mp4\r\nC:\\컷\\b.mov\r\n'.encode('utf-8'))
+  self.assertEqual(picked,['C:\\컷\\a 1.mp4','C:\\컷\\b.mov'])
+  self.assertEqual(calls[0][1]['env']['FRAMING_PICK_FILTER'],'영상|*.mov;*.mp4|All files|*.*')
+ def test_cancel_is_empty(self):
+  self.assertEqual(self.pick()[0],[])
+ def test_failure_is_reported(self):
+  import framing.api as module
+  with self.assertRaises(module.FramingError):self.pick(code=1)
+ def test_lost_engine_has_a_readable_message(self):
+  html=(Path(__file__).resolve().parent.parent/'framing'/'ui.html').read_text(encoding='utf-8')
+  self.assertIn('throw new Error(ENGINE_GONE)',html)
+
 if __name__=='__main__':unittest.main(verbosity=2)
